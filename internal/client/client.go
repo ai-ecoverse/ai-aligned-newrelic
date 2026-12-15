@@ -47,7 +47,7 @@ func profileKeys(name string) (string, string, int, error) {
 	return policy.ParseKeys(configAPI.GetProfileString(name, config.APIKey), configAPI.GetProfileString(name, config.LicenseKey))
 }
 
-// ActiveScope returns the effective account restriction or zero for legacy keys.
+// ActiveScope returns the effective account restriction or zero if unscoped.
 func ActiveScope() int {
 	_, _, scope, err := profileKeys(configAPI.GetActiveProfileName())
 	policy.Enforce(err)

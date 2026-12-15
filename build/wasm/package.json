@@ -1,6 +1,6 @@
 {
   "name": "@ai-ecoverse/wasi-ai-aligned-newrelic",
-  "version": "0.117.9-1",
+  "version": "0.117.9-2",
   "description": "Account-scoped New Relic CLI and read-only companion for SLICC WASI preview1",
   "license": "Apache-2.0",
   "repository": "github:ai-ecoverse/ai-aligned-newrelic",

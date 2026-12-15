@@ -102,7 +102,20 @@ func TestCommandPolicy(t *testing.T) {
 	run(0, true, scoped, "", "nerdgraph", "query", "--queryFile", q, "--variablesFile", v)
 	run(2, false, scoped, "", "nerdgraph", "query", "--queryFile", q, "--variablesFile", v, "--variables", `{"target":43}`)
 	m := write("write.gql", "# comment\nmutation M { alertsPolicyDelete(accountId:42, id:1){id} }")
+	// A broker can supply an opaque key and a separate, visible account ID.
+	run(0, true, "test-only", "42", nrql...)
+	const other = `{actor{account(id:43){id}}}`
 	if policy.ReadOnly {
+		run(0, true, "test-only", "42", "entity", "search", "--name", "web")
+		run(0, true, "test-only", "42", "nerdgraph", "query", "--queryFile", q, "--variablesFile", v)
+		run(2, false, "test-only", "42", "nerdgraph", "query", "--queryFile", q, "--variables", `{"target":43}`)
+		run(2, false, "test-only", "42", "nerdgraph", "query", other)
+		run(2, false, "test-only", "42", "nerdgraph", "query", `{actor{accounts{id}}}`)
+		run(2, false, "test-only", "42", append(nrql, "-a", "43")...)
+		run(2, false, "test-only", "42", "nrql", "history")
+		for _, id := range []string{"0", "-1", "+1", " 42", "2147483648", "opspile-secret-NEW_RELIC_ACCOUNT_ID"} {
+			run(2, false, "test-only", id, "nerdgraph", "query", other)
+		}
 		run(2, false, "test-only", "", "nerdgraph", "query", "--queryFile", m)
 		run(2, false, "test-only", "", "nrql", "query", "-a", "42", "-q", "DELETE FROM Transaction")
 		run(2, false, "test-only", "", "events", "post")
@@ -111,6 +124,8 @@ func TestCommandPolicy(t *testing.T) {
 		run(2, false, "test-only", "", "config", "set", "--key", "loglevel", "--value", "Debug")
 		run(0, true, "test-only", "", "nerdgraph", "query", `{actor{accounts{id}}}`)
 	} else {
+		// In the standard build the environment still supplies a default, not a pin.
+		run(0, true, "test-only", "42", "nerdgraph", "query", other)
 		run(0, true, "test-only", "", "nerdgraph", "query", "--queryFile", m)
 		run(0, true, scoped, "", "nerdgraph", "query", "--queryFile", m)
 		run(0, true, scoped, "", "nerdstorage", "document", "write", "--scope", "ACCOUNT", "-p", "sample", "-c", "collection", "-d", "doc", "-o", "{}")
