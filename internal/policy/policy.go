@@ -41,7 +41,8 @@ func ParseKey(raw string) (key string, account int, err error) {
 }
 
 // ParseKeys applies the stricter scope to the whole request, including ingest.
-// A license key and a user key must not specify different accounts.
+// A license key and a user key must not specify different accounts. In the
+// read-only build, a broker can pin an account separately from an opaque key.
 func ParseKeys(api, license string) (string, string, int, error) {
 	api, a, err := ParseKey(api)
 	if err != nil {
@@ -54,7 +55,19 @@ func ParseKeys(api, license string) (string, string, int, error) {
 	if a != 0 && b != 0 && a != b {
 		return "", "", 0, ErrScope
 	}
-	return api, license, max(a, b), nil
+	scope := max(a, b)
+	if ReadOnly {
+		// Use the raw setting, not the effective account (which can come from a
+		// flag or a profile). A present but invalid pin must never mean unscoped.
+		if raw, set := os.LookupEnv("NEW_RELIC_ACCOUNT_ID"); set {
+			id, err := strconv.ParseUint(raw, 10, 31)
+			if err != nil || id == 0 || (scope != 0 && scope != int(id)) {
+				return "", "", 0, ErrScope
+			}
+			scope = int(id)
+		}
+	}
+	return api, license, scope, nil
 }
 
 // CheckAccount checks explicit inputs even if another input would override

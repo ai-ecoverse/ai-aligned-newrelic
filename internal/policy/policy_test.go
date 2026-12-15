@@ -29,6 +29,7 @@ func TestKey(t *testing.T) {
 }
 
 func TestKeyPair(t *testing.T) {
+	t.Setenv("NEW_RELIC_ACCOUNT_ID", "42")
 	for _, pair := range [][2]string{{"42:user", "42:ingest"}, {"user", "42:ingest"}, {"42:user", "ingest"}} {
 		api, license, id, err := ParseKeys(pair[0], pair[1])
 		if err != nil || id != 42 || api != "user" || license != "ingest" {
@@ -37,6 +38,23 @@ func TestKeyPair(t *testing.T) {
 	}
 	if _, _, _, err := ParseKeys("42:user", "43:ingest"); err != ErrScope {
 		t.Error("conflicting scopes accepted")
+	}
+}
+
+func TestAccountPin(t *testing.T) {
+	t.Setenv("NEW_RELIC_ACCOUNT_ID", "42")
+	for _, pair := range [][2]string{{"user", ""}, {"", "license"}, {"user", "license"}} {
+		api, license, id, err := ParseKeys(pair[0], pair[1])
+		if err != nil || api != pair[0] || license != pair[1] || (ReadOnly && id != 42) || (!ReadOnly && id != 0) {
+			t.Fatalf("unexpected scope %d or changed credentials: %v", id, err)
+		}
+	}
+	if ReadOnly {
+		for _, pair := range [][2]string{{"43:user", ""}, {"user", "43:license"}} {
+			if _, _, _, err := ParseKeys(pair[0], pair[1]); err != ErrScope {
+				t.Fatal("pin overrode conflicting scoped credential")
+			}
+		}
 	}
 }
 

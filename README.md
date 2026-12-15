@@ -5,7 +5,7 @@ This is an **unofficial fork** of [newrelic/newrelic-cli](https://github.com/new
 | Command | Plain key | `<accountId>:<key>` |
 | --- | --- | --- |
 | `newrelic` | Upstream behavior, including writes | Only operations verified for the indicated account, including supported writes |
-| `newrelic-ro` | Read-only commands across the key's existing grants | Both restrictions together |
+| `newrelic-ro` | Read-only, pinned to `NEW_RELIC_ACCOUNT_ID` if set | Read-only, pinned to the prefix; any environment pin must match |
 
 **These are client-side checks.** They do not change New Relic's permissions. Anyone who can read the credential can strip the prefix or use another client. To isolate an agent, keep the actual secret outside its environment in a trusted broker, give it only the intended executable and use least-privilege New Relic account grants. Never distribute the combined WASI package as a read-only sandbox: it contains the standard binary too.
 
@@ -27,6 +27,15 @@ ro="./bin/$(go env GOOS)/newrelic-ro"
 "$ro" nerdgraph query '{ actor { account(id: 42) { id name } } }'
 "$ro" nrql query -a 43 -q 'SELECT count(*) FROM Transaction'  # exit 2, no request
 ```
+
+For a gateway that replaces an opaque key only on the way out, use a plain key or its placeholder in `NEW_RELIC_API_KEY` and supply the account ID separately. Starting with WASI package `0.117.9-2`, `newrelic-ro` treats an explicitly set `NEW_RELIC_ACCOUNT_ID` as an account restriction, not just a default:
+
+```sh
+NEW_RELIC_ACCOUNT_ID=42 "$ro" nrql query -q 'SELECT count(*) FROM Transaction'
+NEW_RELIC_ACCOUNT_ID=42 "$ro" nerdgraph query '{ actor { account(id: 43) { id } } }'  # exit 2, no request
+```
+
+The ID must be visible to the CLI as a positive decimal integer (1–2147483647), not a secret placeholder. Empty, malformed and conflicting values fail closed. Leaving it unset preserves the key's original scope. Neither `-a` nor a profile default creates a pin. With a plain key, the standard `newrelic` command still uses the environment ID only as a default. A caller who controls the environment can unset or change this pin; enforce isolation with New Relic permissions or a trusted gateway.
 
 - Use a positive decimal NerdGraph account ID. Both user and license keys accept prefixes in environment variables or profiles. If both are prefixed, they must agree. Profile storage retains the prefix; the SDK gets only the key. `newrelic profile add --profile scoped -y` with a scoped user key skips account and license-key discovery. Profiles store credentials on disk; prefer environment injection when possible.
 - The prefix supplies a missing account. Conflicting `--accountId` / `-a`, `NEW_RELIC_ACCOUNT_ID`, effective profile defaults, malformed prefixes and unverifiable operations are denied with **exit 2**. Ordinary command and API failures retain upstream behavior. The scope is an account ID, not an account name or a list.
