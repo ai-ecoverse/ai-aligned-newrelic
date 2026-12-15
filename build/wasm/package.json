@@ -1,0 +1,16 @@
+{
+  "name": "@ai-ecoverse/wasi-ai-aligned-newrelic",
+  "version": "0.117.9-1",
+  "description": "Account-scoped New Relic CLI and read-only companion for SLICC WASI preview1",
+  "license": "Apache-2.0",
+  "repository": "github:ai-ecoverse/ai-aligned-newrelic",
+  "files": ["README.md", "LICENSE", "THIRD-PARTY-NOTICES.md", "bin", "host"],
+  "engines": {"slicc-kernel": ">=1.187.0"},
+  "slicc": {
+    "abi": "wasi",
+    "commands": {
+      "newrelic": {"wasm": "bin/newrelic.wasm", "imports": "host/newrelic-host.mjs"},
+      "newrelic-ro": {"wasm": "bin/newrelic-ro.wasm", "imports": "host/newrelic-host.mjs"}
+    }
+  }
+}

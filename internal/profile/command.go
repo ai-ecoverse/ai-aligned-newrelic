@@ -13,6 +13,7 @@ import (
 	"github.com/newrelic/newrelic-cli/internal/config"
 	configAPI "github.com/newrelic/newrelic-cli/internal/config/api"
 	"github.com/newrelic/newrelic-cli/internal/output"
+	"github.com/newrelic/newrelic-cli/internal/policy"
 	"github.com/newrelic/newrelic-cli/internal/utils"
 	"github.com/newrelic/newrelic-client-go/v2/pkg/accounts"
 )
@@ -55,10 +56,30 @@ for posting custom events with the ` + "`newrelic events`" + `command.
 	Example: "newrelic profile add --profile <profile> --region <region> --apiKey <apiKey> --accountId <accountId> --licenseKey <licenseKey>",
 	PreRun:  requireProfileName,
 	Run: func(cmd *cobra.Command, args []string) {
-		addStringValueToProfile(config.FlagProfileName, apiKey, config.APIKey, "User API Key", nil, nil)
+		key := profileString(config.FlagProfileName, apiKey, config.APIKey, "User API Key", nil, nil)
+		license := licenseKey
+		if license == "" {
+			license = configAPI.GetProfileString(config.FlagProfileName, config.LicenseKey)
+		}
+		_, _, scopedAccount, err := policy.ParseKeys(key, license)
+		policy.Enforce(err)
+		if scopedAccount != 0 && cmd.Flags().Changed("accountId") && accountID != scopedAccount {
+			policy.Enforce(policy.ErrScope)
+		}
+		policy.Enforce(policy.CheckAccount(scopedAccount, accountID, 0))
+		utils.LogIfFatal(configAPI.SetProfileValue(config.FlagProfileName, config.APIKey, key))
 		addStringValueToProfile(config.FlagProfileName, flagRegion, config.Region, "Region", nil, []string{"US", "EU", "JP", "GOV", "FEDRAMP"})
-		addIntValueToProfile(config.FlagProfileName, accountID, config.AccountID, "Account ID", fetchAccountIDs)
-		addStringValueToProfile(config.FlagProfileName, licenseKey, config.LicenseKey, "License Key", fetchLicenseKey(), nil)
+		// A scoped profile must never discover all accounts or fetch ingest
+		// credentials. Keep the prefix in storage and derive the default ID.
+		if scopedAccount != 0 {
+			utils.LogIfFatal(configAPI.SetProfileValue(config.FlagProfileName, config.AccountID, scopedAccount))
+			if licenseKey != "" {
+				utils.LogIfFatal(configAPI.SetProfileValue(config.FlagProfileName, config.LicenseKey, licenseKey))
+			}
+		} else {
+			addIntValueToProfile(config.FlagProfileName, accountID, config.AccountID, "Account ID", fetchAccountIDs)
+			addStringValueToProfile(config.FlagProfileName, licenseKey, config.LicenseKey, "License Key", fetchLicenseKey(), nil)
+		}
 
 		profile, err := configAPI.GetDefaultProfileName()
 		if err != nil {
@@ -76,6 +97,11 @@ for posting custom events with the ` + "`newrelic events`" + `command.
 }
 
 func addStringValueToProfile(profileName string, val string, key config.FieldKey, label string, defaultFunc func() (string, error), selectValues []string) {
+	val = profileString(profileName, val, key, label, defaultFunc, selectValues)
+	utils.LogIfFatal(configAPI.SetProfileValue(profileName, key, val))
+}
+
+func profileString(profileName string, val string, key config.FieldKey, label string, defaultFunc func() (string, error), selectValues []string) string {
 	if val == "" {
 		defaultValue := configAPI.GetProfileString(profileName, key)
 
@@ -111,9 +137,7 @@ func addStringValueToProfile(profileName string, val string, key config.FieldKey
 		}
 	}
 
-	if err := configAPI.SetProfileValue(profileName, key, val); err != nil {
-		log.Fatal(err)
-	}
+	return val
 }
 
 func addIntValueToProfile(profileName string, val int, key config.FieldKey, label string, defaultFunc func() ([]int, error)) {
@@ -320,7 +344,7 @@ func init() {
 	// Add
 	Command.AddCommand(cmdAdd)
 	cmdAdd.Flags().StringVarP(&flagRegion, "region", "r", "", "the US, EU, JP, GOV, or FEDRAMP region")
-	cmdAdd.Flags().StringVarP(&apiKey, "apiKey", "", "", "your personal API key")
+	cmdAdd.Flags().StringVarP(&apiKey, "apiKey", "", "", "your personal API key, optionally scoped as <accountId>:<key>")
 	cmdAdd.Flags().StringVarP(&licenseKey, "licenseKey", "", "", "your license key")
 	cmdAdd.Flags().IntVarP(&accountID, "accountId", "", 0, "your account ID")
 	cmdAdd.Flags().BoolVarP(&acceptDefaults, "acceptDefaults", "y", false, "suppress prompts and accept default values")

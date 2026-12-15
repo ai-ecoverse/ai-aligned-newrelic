@@ -1,3 +1,52 @@
+# AI-aligned New Relic CLI
+
+This is an **unofficial fork** of [newrelic/newrelic-cli](https://github.com/newrelic/newrelic-cli) v0.117.9, not the Homebrew release. The fork changes command dispatch, credentials, API transport, entity search and the native/WASI builds. It supplies two executables:
+
+| Command | Plain key | `<accountId>:<key>` |
+| --- | --- | --- |
+| `newrelic` | Upstream behavior, including writes | Only operations verified for the indicated account, including supported writes |
+| `newrelic-ro` | Read-only commands across the key's existing grants | Both restrictions together |
+
+**These are client-side checks.** They do not change New Relic's permissions. Anyone who can read the credential can strip the prefix or use another client. To isolate an agent, keep the actual secret outside its environment in a trusted broker, give it only the intended executable and use least-privilege New Relic account grants. Never distribute the combined WASI package as a read-only sandbox: it contains the standard binary too.
+
+## Build and try the fork
+
+```sh
+make native                     # bin/<GOOS>/newrelic and bin/<GOOS>/newrelic-ro
+make wasm                       # dist/wasi-newrelic/ with both commands
+npm pack ./dist/wasi-newrelic --ignore-scripts --pack-destination dist
+```
+
+Go uses the version in `go.mod` for native builds. `newrelic-ro` uses the `readonly` build tag, not its filename or a runtime flag. To build only that binary, run `go build -tags readonly -o bin/newrelic-ro ./cmd/newrelic`.
+
+With `NEW_RELIC_API_KEY` supplied by a secret manager as `42:<user-key>` and no conflicting default account, run:
+
+```sh
+ro="./bin/$(go env GOOS)/newrelic-ro"
+"$ro" nrql query -q 'SELECT count(*) FROM Transaction SINCE 5 minutes ago'
+"$ro" nerdgraph query '{ actor { account(id: 42) { id name } } }'
+"$ro" nrql query -a 43 -q 'SELECT count(*) FROM Transaction'  # exit 2, no request
+```
+
+- Use a positive decimal NerdGraph account ID. Both user and license keys accept prefixes in environment variables or profiles. If both are prefixed, they must agree. Profile storage retains the prefix; the SDK gets only the key. `newrelic profile add --profile scoped -y` with a scoped user key skips account and license-key discovery. Profiles store credentials on disk; prefer environment injection when possible.
+- The prefix supplies a missing account. Conflicting `--accountId` / `-a`, `NEW_RELIC_ACCOUNT_ID`, effective profile defaults, malformed prefixes and unverifiable operations are denied with **exit 2**. Ordinary command and API failures retain upstream behavior. The scope is an account ID, not an account name or a list.
+- `newrelic-ro` permits a [positive list of read commands](internal/policy/policy.go). It blocks local configuration writes, installation, diagnostics that send data, API key management, ingestion and GraphQL mutations. It checks the actual SDK request, including query files, variables, defaults and aliases. Restricted modes require official regional endpoints and a single GraphQL operation. NRQL accepts conservative `SELECT`, `FROM`, `SHOW` and `WITH` forms; write keywords even in strings, or multiple statements, may be refused.
+- Scoped access intentionally covers a subset of upstream commands. Use `actor.account(id: …)` or `actor.nrql(accounts: […], query: …)` for raw reads. Account enumeration, opaque GUID lookups, global history, named fragments, arbitrary entity filters and unsupported resolvers fail closed. Use `entity search --name …` for typed searches (not custom tags, exact-case or `--reporting=false`); results are checked against the account. Scoped writes in the standard binary include account event ingestion, account NerdStorage, and account-targeted alert policy create/update/delete. See [request checks](internal/policy/graph.go).
+
+## WASI and tests
+
+[The WASI build](build/wasm/build.sh) uses the [HomeScoop wasi-newrelic recipe](https://github.com/ai-ecoverse/homescoop/tree/e2e38acf9809856a976b32c9e59014a2aeaec92b/packages/wasi-newrelic) with this working tree instead of its older source tarball. It requires Bash, Go toolchain downloads (Go 1.27.4), curl, shasum, patch and Node 26. In a disposable copy it vendors modules, checksum-verifies and applies the three pinned patches, and builds stripped WASI preview1 modules, each capped at 62 MiB. The package includes the SLICC host imports, Apache license and third-party notices. HTTP and file modes require the host adapter on slicc-kernel >=1.187.0. Use flags rather than interactive prompts; native installers/diagnostics are unavailable on WASI.
+
+```sh
+go test -tags unit ./...
+go test -tags 'unit readonly' ./...
+node build/wasm/smoke.mjs        # also run by make wasm; Node WASI + real host imports + mock network
+```
+
+## Upstream documentation
+
+The installation links, badges, release process and commands below describe upstream, not this fork. In particular, `brew install newrelic-cli` does **not** install these restrictions.
+
 [![Community Project header](https://github.com/newrelic/open-source-office/raw/master/examples/categories/images/Community_Project.png)](https://github.com/newrelic/open-source-office/blob/master/examples/categories/index.md#category-community-project)
 
 # newrelic-cli

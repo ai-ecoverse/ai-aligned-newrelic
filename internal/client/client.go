@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 
 	"github.com/spf13/cobra"
@@ -12,10 +13,12 @@ import (
 	"github.com/newrelic/newrelic-cli/internal/config"
 	configAPI "github.com/newrelic/newrelic-cli/internal/config/api"
 	"github.com/newrelic/newrelic-cli/internal/install/types"
+	"github.com/newrelic/newrelic-cli/internal/policy"
 	"github.com/newrelic/newrelic-cli/internal/utils"
 	"github.com/newrelic/newrelic-client-go/v2/newrelic"
 	"github.com/newrelic/newrelic-client-go/v2/pkg/apiaccess"
 	clientLogging "github.com/newrelic/newrelic-client-go/v2/pkg/logging"
+	nrregion "github.com/newrelic/newrelic-client-go/v2/pkg/region"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -40,10 +43,28 @@ const (
 	PreferredIngestKeyName = "Installer Ingest License Key"
 )
 
+func profileKeys(name string) (string, string, int, error) {
+	return policy.ParseKeys(configAPI.GetProfileString(name, config.APIKey), configAPI.GetProfileString(name, config.LicenseKey))
+}
+
+// ActiveScope returns the effective account restriction or zero for legacy keys.
+func ActiveScope() int {
+	_, _, scope, err := profileKeys(configAPI.GetActiveProfileName())
+	policy.Enforce(err)
+	return scope
+}
+
 // NewClient initializes the New Relic client.
 func NewClient(profileName string) (*newrelic.NewRelic, error) {
-	apiKey := configAPI.GetProfileString(profileName, config.APIKey)
-	licenseKey := configAPI.GetProfileString(profileName, config.LicenseKey)
+	return NewCommandClient(profileName, "")
+}
+
+// NewCommandClient binds the policy to the resolved command, never argv text.
+func NewCommandClient(profileName, path string) (*newrelic.NewRelic, error) {
+	apiKey, licenseKey, scope, err := profileKeys(profileName)
+	if err != nil {
+		return nil, err
+	}
 
 	if apiKey == "" && licenseKey == "" {
 		return nil, errors.New("a User API key or License key is required, set a default profile or use the NEW_RELIC_API_KEY or NEW_RELIC_LICENSE_KEY environment variables")
@@ -62,6 +83,24 @@ func NewClient(profileName string) (*newrelic.NewRelic, error) {
 		newrelic.ConfigRegion(region),
 		newrelic.ConfigUserAgent(userAgent),
 		newrelic.ConfigServiceName(serviceName),
+	}
+
+	if scope != 0 || policy.ReadOnly {
+		name, err := nrregion.Parse(region)
+		if err != nil {
+			return nil, policy.ErrEndpoint
+		}
+		guard := policy.Transport{
+			Next:     http.DefaultTransport,
+			Account:  scope,
+			ReadOnly: policy.ReadOnly,
+			Region:   nrregion.Regions[name],
+		}
+		switch path {
+		case "entity search", "apm application search", "synthetics monitor search", "workload list":
+			guard.EntitySearch = true
+		}
+		cfgOpts = append(cfgOpts, newrelic.ConfigHTTPTransport(guard))
 	}
 
 	nrClient, err := newrelic.New(cfgOpts...)

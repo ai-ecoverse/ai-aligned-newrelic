@@ -10,11 +10,14 @@ LDFLAGS    ?= "-s -w -X main.appName=$$b -X $(PROJECT_MODULE)/internal/cli.versi
 SRCDIR     ?= .
 COMPILE_OS ?= darwin linux windows
 
-# Determine commands by looking into cmd/*
-COMMANDS   ?= $(wildcard ${SRCDIR}/cmd/*)
+# Both executables share a command tree; the read-only policy is compiled in.
+BINS := newrelic newrelic-ro
 
-# Determine binary names by stripping out the dir names
-BINS       := $(foreach cmd,${COMMANDS},$(notdir ${cmd}))
+.PHONY: native wasm
+native: compile-only
+
+wasm:
+	bash build/wasm/build.sh
 
 
 compile-clean:
@@ -26,21 +29,17 @@ compile: deps compile-only
 compile-all: deps-only
 	@echo "=== $(PROJECT_NAME) === [ compile          ]: building commands:"
 	@mkdir -p $(BUILD_DIR)/$(GOOS)
-	@for b in $(BINS); do \
-		for os in $(COMPILE_OS); do \
-			echo "=== $(PROJECT_NAME) === [ compile          ]:     $(BUILD_DIR)/$$os/$$b"; \
-			BUILD_FILES=`find $(SRCDIR)/cmd/$$b -type f -name "*.go"` ; \
-			CGO_ENABLED=0 GOOS=$$os $(GO) build -ldflags=$(LDFLAGS) -o $(BUILD_DIR)/$$os/$$b $$BUILD_FILES ; \
-		done \
+	@set -e; for os in $(COMPILE_OS); do \
+		$(MAKE) compile-only GOOS=$$os; \
 	done
 
 compile-only: deps-only
 	@echo "=== $(PROJECT_NAME) === [ compile          ]: building commands:"
 	@mkdir -p $(BUILD_DIR)/$(GOOS)
-	@for b in $(BINS); do \
+	@set -e; for b in $(BINS); do \
 		echo "=== $(PROJECT_NAME) === [ compile          ]:     $(BUILD_DIR)/$(GOOS)/$$b"; \
-		BUILD_FILES=`find $(SRCDIR)/cmd/$$b -type f -name "*.go"` ; \
-		CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -ldflags=$(LDFLAGS) -o $(BUILD_DIR)/$(GOOS)/$$b $$BUILD_FILES ; \
+		tags=''; if [ "$$b" = newrelic-ro ]; then tags=readonly; fi; \
+		CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -trimpath -tags="$$tags" -ldflags=$(LDFLAGS) -o $(BUILD_DIR)/$(GOOS)/$$b $(SRCDIR)/cmd/newrelic; \
 	done
 
 # Override GOOS for these specific targets

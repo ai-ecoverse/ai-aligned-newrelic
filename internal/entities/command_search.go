@@ -9,6 +9,7 @@ import (
 
 	"github.com/newrelic/newrelic-cli/internal/client"
 	"github.com/newrelic/newrelic-cli/internal/output"
+	"github.com/newrelic/newrelic-cli/internal/policy"
 	"github.com/newrelic/newrelic-cli/internal/utils"
 	"github.com/newrelic/newrelic-client-go/v2/pkg/entities"
 )
@@ -51,15 +52,27 @@ The search command performs a search for New Relic entities.
 			searchParams.IsReporting = &r
 		}
 
-		query := entities.BuildEntitySearchNrqlQuery(searchParams)
-
-		results, err := client.NRClient.Entities.GetEntitySearchByQueryWithContext(context.Background(),
-			entities.EntitySearchOptions{
-				CaseSensitiveTagMatching: entitySearchCaseSensitive,
-			},
-			query,
-			[]entities.EntitySearchSortCriteria{},
-		)
+		var results *entities.EntitySearch
+		if scope := client.ActiveScope(); scope != 0 {
+			// Use typed criteria like APM search, not concatenated user input.
+			// The SDK omits false and has no exact-match name selector here.
+			if len(entityTags) != 0 || entityTag != "" || entitySearchCaseSensitive || (searchParams.IsReporting != nil && !*searchParams.IsReporting) {
+				policy.Enforce(policy.ErrScope)
+			}
+			builder := entities.EntitySearchQueryBuilder{
+				Name:          entityName,
+				Domain:        entities.EntitySearchQueryBuilderDomain(entityDomain),
+				Type:          entities.EntitySearchQueryBuilderType(entityType),
+				AlertSeverity: entities.EntityAlertSeverity(entityAlertSeverity),
+				Reporting:     searchParams.IsReporting != nil,
+				Tags:          []entities.EntitySearchQueryBuilderTag{{Key: "accountId", Value: strconv.Itoa(scope)}},
+			}
+			results, err = client.NRClient.Entities.GetEntitySearch(entities.EntitySearchOptions{}, "", builder, nil, nil)
+		} else {
+			query := entities.BuildEntitySearchNrqlQuery(searchParams)
+			results, err = client.NRClient.Entities.GetEntitySearchByQueryWithContext(context.Background(),
+				entities.EntitySearchOptions{CaseSensitiveTagMatching: entitySearchCaseSensitive}, query, []entities.EntitySearchSortCriteria{})
+		}
 		utils.LogIfFatal(err)
 
 		entities := results.Results.Entities

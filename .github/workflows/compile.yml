@@ -32,3 +32,31 @@ jobs:
 
       - name: Compile
         run: make compile-only
+
+  wasi:
+    if: github.repository == 'ai-ecoverse/ai-aligned-newrelic'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Test both native policies offline
+        run: |
+          go test ./cmd/newrelic ./internal/policy
+          go test -tags readonly ./cmd/newrelic ./internal/policy
+      - name: Build, exercise and pack both WASI commands
+        run: |
+          make wasm
+          npm pack ./dist/wasi-newrelic --ignore-scripts --pack-destination dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasi-newrelic
+          path: dist/*.tgz
+          if-no-files-found: error

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"strings"
+
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
@@ -10,6 +12,7 @@ import (
 	configAPI "github.com/newrelic/newrelic-cli/internal/config/api"
 	diagnose "github.com/newrelic/newrelic-cli/internal/diagnose"
 	"github.com/newrelic/newrelic-cli/internal/output"
+	"github.com/newrelic/newrelic-cli/internal/policy"
 	"github.com/newrelic/newrelic-cli/internal/utils"
 	"github.com/newrelic/newrelic-client-go/v2/newrelic"
 	nrErrors "github.com/newrelic/newrelic-client-go/v2/pkg/errors"
@@ -30,19 +33,42 @@ var Command = &cobra.Command{
 	DisableAutoGenTag: true, // Do not print generation date on documentation
 }
 
+func commandPath(cmd *cobra.Command) string {
+	return strings.TrimPrefix(cmd.CommandPath(), cmd.Root().Name()+" ")
+}
+
 func initializeCLI(cmd *cobra.Command, args []string) {
+	scope := client.ActiveScope()
+	path := commandPath(cmd)
+	policy.Enforce(policy.AllowCommand(path, scope != 0, policy.ReadOnly))
+	if scope != 0 {
+		if cmd.Flags().Changed("accountId") {
+			id, err := cmd.Flags().GetInt("accountId")
+			if err != nil || id != scope {
+				policy.Enforce(policy.ErrScope)
+			}
+		}
+		if path == "profile list" {
+			if show, _ := cmd.Flags().GetBool("show-keys"); show {
+				policy.Enforce(policy.ErrScope)
+			}
+		}
+		policy.Enforce(policy.CheckAccount(scope, config.FlagAccountID, configAPI.GetActiveProfileAccountID()))
+		config.FlagAccountID = scope
+	}
+
 	// Initialize logger
 	logLevel := configAPI.GetLogLevel()
 	config.InitLogger(log.StandardLogger(), logLevel)
 
 	// Initialize client
 	if client.NRClient == nil {
-		client.NRClient = createClient()
+		client.NRClient = createClient(path)
 	}
 }
 
-func createClient() *newrelic.NewRelic {
-	c, err := client.NewClient(configAPI.GetActiveProfileName())
+func createClient(path string) *newrelic.NewRelic {
+	c, err := client.NewCommandClient(configAPI.GetActiveProfileName(), path)
 	if err != nil {
 		// An error was encountered initializing the client.  This may not be a
 		// problem since many commands don't require the use of an initialized client
@@ -57,6 +83,12 @@ func createClient() *newrelic.NewRelic {
 func Execute() error {
 	Command.Use = appName
 	Command.Version = cli.Version()
+	if policy.ReadOnly {
+		Command.Use = "newrelic-ro"
+		Command.Long = "Read-only New Relic CLI. Policy denials exit with status 2."
+		Command.Short = "Read-only New Relic CLI"
+		hideWrites(Command)
+	}
 
 	// Silence Cobra's internal handling of command usage help text.
 	// Note, the help text is still displayed if any command arg or
@@ -75,6 +107,19 @@ func Execute() error {
 	}
 
 	return err
+}
+
+// Hidden commands remain addressable by Cobra; initializeCLI is the gate.
+func hideWrites(cmd *cobra.Command) bool {
+	visible := policy.AllowCommand(commandPath(cmd), false, true) == nil
+	for _, child := range cmd.Commands() {
+		if !hideWrites(child) {
+			child.Hidden = true
+		} else {
+			visible = true
+		}
+	}
+	return visible
 }
 
 func init() {
